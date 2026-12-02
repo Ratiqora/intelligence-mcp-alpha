@@ -98,6 +98,11 @@ and role columns. Use fictional or public for source_type, and supports, challen
 <section class="card" id="preview" aria-labelledby="report-heading" hidden>
 <h2 id="report-heading" tabindex="-1">Decision brief preview</h2>
 <div id="report-content"></div>
+<section id="revision-panel" hidden aria-labelledby="revision-title">
+<h3 id="revision-title">What changed since you opened this brief?</h3>
+<ul id="revision-lines"></ul>
+<label><input type="checkbox" id="share-comparison"> Include this comparison in the team update and HTML/Markdown downloads (includes earlier text).</label>
+</section>
 <fieldset><legend>Update for your team</legend>
 <label>Observation to share <select id="update-observation"></select></label>
 <label>How did the decision change?
@@ -157,6 +162,7 @@ const token = "__WORKBENCH_TOKEN__";
 const maxRows = 12;
 const decisionFields = ["question", "hypothesis", "finding", "unknowns", "next"];
 let nextSource = 1;
+let baseline = null; // Only the most recently opened validated brief, never persisted.
 let revision = 0;
 let validatedReport = null;
 
@@ -164,6 +170,7 @@ function resetPreview() {
   revision++;
   validatedReport = null;
   get("preview").hidden = true;
+  get("share-comparison").checked = false;
   get("update-text").value = "";
   get("copy-status").textContent = "";
   get("copy-update").disabled = true;
@@ -211,17 +218,22 @@ function addSource(focus = true, savedId = null) {
   return row;
 }
 function renumber() {
-  Array.from(rows.children).forEach((row, index) => {
-    row.querySelector("legend").textContent = "Observation " + (index + 1);
+  Array.from(rows.children).forEach(row => {
+    row.querySelector("legend").textContent = "Observation " + row.dataset.id;
     const remove = row.querySelector(".remove");
     remove.disabled = rows.children.length <= 1;
-    remove.setAttribute("aria-label", "Remove observation " + (index + 1));
+    remove.setAttribute("aria-label", "Remove observation " + row.dataset.id);
   });
   get("add").disabled = rows.children.length >= maxRows;
 }
-function addObservation(focus = true) {
+function addObservation(focus = true, savedId = null) {
   if (rows.children.length >= maxRows) return;
   const row = get("observation-template").content.firstElementChild.cloneNode(true);
+  const reserved = new Set([...(baseline?.observations || []).map(o => o.id),
+    ...Array.from(rows.children, r => r.dataset.id)]);
+  let n = 1;
+  while (reserved.has("O" + n)) n++;
+  row.dataset.id = savedId ?? "O" + n;
   row.querySelector(".remove").addEventListener("click", () => {
     const adjacent = row.nextElementSibling || row.previousElementSibling;
     row.remove();
@@ -326,6 +338,9 @@ async function importCsv(append) {
       return;
     }
     if (clearRows) {
+      // Replacing every row does not establish a link to the old observations.
+      baseline = null;
+      get("open-status").textContent = "";
       sources.replaceChildren();
       rows.replaceChildren();
       nextSource = 1;
@@ -439,6 +454,7 @@ form.addEventListener("submit", async event => {
     reference: row.querySelector(".reference").value,
   }));
   data.observations = Array.from(rows.children, row => ({
+    id: row.dataset.id,
     text: row.querySelector(".observation").value,
     role: row.querySelector(".role").value,
     source: row.querySelector(".source").value,
@@ -459,6 +475,9 @@ form.addEventListener("submit", async event => {
     }
     get("report-content").replaceChildren(buildReport(result.preview, true));
     validatedReport = result;
+    result.comparison = baseline ? compareBriefs(baseline, result.preview) : [];
+    get("revision-panel").hidden = !baseline;
+    get("revision-lines").replaceChildren(...result.comparison.map(text => reportElement("li", text)));
     const picker = get("update-observation");
     picker.replaceChildren(...result.preview.observations.map((o, i) =>
       new Option(o.id + ": " + o.summary, String(i))));
@@ -504,6 +523,7 @@ get("open-brief").addEventListener("click", async () => {
       return;
     }
     const draft = result.editable.brief;
+    baseline = result.preview;
     resetPreview();
     sources.replaceChildren();
     rows.replaceChildren();
@@ -515,7 +535,7 @@ get("open-brief").addEventListener("click", async () => {
       row.querySelector(".reference").value = source.reference;
     }
     for (const observation of draft.observations) {
-      const row = addObservation(false);
+      const row = addObservation(false, observation.id);
       row.querySelector(".observation").value = observation.text;
       row.querySelector(".role").value = observation.role;
       row.querySelector(".source").value = observation.source;
@@ -523,7 +543,7 @@ get("open-brief").addEventListener("click", async () => {
     input.value = "";
     get("csv-file").value = "";
     get("import-status").textContent = "";
-    status.textContent = "Brief reopened. Edit your decision or add new observations, then check references again.";
+    status.textContent = "Brief reopened. Make your edits, then check references to see what changed since this file was opened.";
     get("question").focus();
   } catch {
     status.textContent = "Could not open the file. Check that the local Workbench is running.";
@@ -531,6 +551,48 @@ get("open-brief").addEventListener("click", async () => {
     get("open-brief").disabled = false;
   }
 });
+function compareBriefs(before, after) {
+  const lines = [];
+  for (const [field, label] of [["question", "Question"], ["hypothesis", "Hypothesis"],
+    ["finding", "Conclusion"], ["next", "Next step"], ["unknowns", "Still unknown"]]) {
+    if (before[field] !== after[field]) {
+      lines.push(label + " before: " + before[field], label + " now: " + after[field]);
+      if (field === "hypothesis") lines.push("Review observation roles against the revised hypothesis.");
+    } else if (["finding", "next", "unknowns"].includes(field)) {
+      lines.push(label + " (wording unchanged): " + after[field]);
+    }
+  }
+  const describe = (o, brief) => {
+    const source = brief.sources.find(s => s.id === o.source);
+    return o.summary + " [" + o.role + "; " + o.source + ": " + source.reference + " (" + source.kind + ")]";
+  };
+  let evidenceChanges = 0;
+  for (const o of after.observations) {
+    const old = before.observations.find(row => row.id === o.id);
+    const now = describe(o, after);
+    if (!old) { lines.push("Added " + o.id + ": " + now); evidenceChanges++; }
+    else {
+      const was = describe(old, before);
+      const oldSource = before.sources.find(s => s.id === old.source);
+      const newSource = after.sources.find(s => s.id === o.source);
+      if (old.summary !== o.summary || old.role !== o.role || old.source !== o.source ||
+          oldSource.kind !== newSource.kind || oldSource.reference !== newSource.reference) {
+        lines.push(o.id + " before: " + was, o.id + " now: " + now); evidenceChanges++;
+      }
+    }
+  }
+  for (const o of before.observations) {
+    if (!after.observations.some(row => row.id === o.id)) {
+      lines.push("Removed " + o.id + ": " + describe(o, before)); evidenceChanges++;
+    }
+  }
+  if (!evidenceChanges) lines.push("No changes to observations or their citations.");
+  return lines;
+}
+function sharedComparison() {
+  return get("share-comparison").checked ? validatedReport?.comparison || [] : [];
+}
+get("share-comparison").addEventListener("change", refreshUpdate);
 function refreshUpdate() {
   const preview = validatedReport?.preview;
   const observation = preview?.observations[get("update-observation").selectedIndex];
@@ -542,6 +604,8 @@ function refreshUpdate() {
     "Evidence: " + line(observation.summary) + " (" + source.id + ": " + line(source.reference) + ")",
     "Decision (" + decision.toLowerCase() + "): " + line(preview.finding),
     "Next step: " + line(preview.next),
+    "Still unknown: " + line(preview.unknowns),
+    ...sharedComparison().map(line),
   ].join("\n") : "";
   get("copy-update").disabled = !get("update-text").value;
 }
@@ -575,7 +639,10 @@ function downloadReport(content, type, extension) {
 }
 get("download").addEventListener("click", () => {
   if (!validatedReport) return;
-  downloadReport(validatedReport.markdown, "text/markdown;charset=utf-8", "md");
+  // An indented text block keeps authored Markdown/HTML inert.
+  const lines = sharedComparison().map(s => "    " + s.replace(/\s+/g, " ").trim());
+  const appendix = lines.length ? "\n## Changes since reopening\n\n" + lines.join("\n") + "\n" : "";
+  downloadReport(validatedReport.markdown + appendix, "text/markdown;charset=utf-8", "md");
 });
 get("download-html").addEventListener("click", () => {
   if (!validatedReport) return;
@@ -603,6 +670,12 @@ get("download-html").addEventListener("click", () => {
   output.head.append(style);
   const main = output.createElement("main");
   main.append(reportElement("h1", "Ratiqora decision brief"), buildReport(validatedReport.preview));
+  const comparison = sharedComparison();
+  if (comparison.length) {
+    const list = reportElement("ul");
+    for (const text of comparison) list.append(reportElement("li", text));
+    main.append(reportElement("h2", "Changes since reopening"), list);
+  }
   output.body.append(main);
   downloadReport("<!doctype html>\n" + output.documentElement.outerHTML, "text/html;charset=utf-8", "html");
 });

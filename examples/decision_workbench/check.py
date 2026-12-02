@@ -104,7 +104,17 @@ class WorkbenchTest(unittest.TestCase):
         status, generated = self.submit({**self.draft, "unrecognized": "discard this"})
         self.assertEqual(status, 200)
         saved = generated["editable"]
-        self.assertEqual(saved, {"format": "ratiqora-decision-brief/v1", "brief": self.draft})
+        legacy = {"format": "ratiqora-decision-brief/v1", "brief": self.draft}
+        status, _, body = self.request("POST", "/open-brief", json.dumps(legacy))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["editable"], saved)
+        observations = saved["brief"]["observations"]
+        self.assertEqual([o["id"] for o in observations], ["O1", "O2"])
+        reordered = deepcopy(saved["brief"])
+        reordered["observations"].reverse()
+        self.assertEqual(self.submit(reordered)[1]["preview"]["observations"][0]["id"], "O2")
+        reordered["observations"][1]["id"] = "O2"
+        self.assertEqual(self.submit(reordered)[0], 400)
         status, cache, body = self.request("POST", "/open-brief", json.dumps({
             **saved, "preview": {"finding": "Unvalidated conclusion"}, "markdown": "Untrusted"
         }))
