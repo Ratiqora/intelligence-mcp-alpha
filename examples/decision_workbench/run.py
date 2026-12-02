@@ -135,7 +135,13 @@ def build_brief(data):
         )
 
     evidence, items, roles = [], [], []
+    seen_ids = set()
     for number, row in enumerate(rows(data.get("observations"), "observations"), 1):
+        # Older editable files have no observation IDs. Assign them once on open.
+        oid = row.get("id", f"O{number}")
+        if not isinstance(oid, str) or not re.fullmatch(r"O[1-9][0-9]{0,5}", oid) or oid in seen_ids:
+            raise BriefError(f"Observation row {number} has an invalid or repeated ID.")
+        seen_ids.add(oid)
         source = row.get("source")
         if not isinstance(source, str) or not SOURCE_ID.fullmatch(source):
             raise BriefError(f"Choose a source for observation {number}.")
@@ -149,7 +155,7 @@ def build_brief(data):
             CoreId(f"E{number}"), CoreId(source), payload, f"sha256:{sha256(payload).hexdigest()}"
         )
         evidence.append(raw)
-        items.append(IntelligenceItem(CoreId(f"O{number}"), observation, (raw.id,), producer))
+        items.append(IntelligenceItem(CoreId(oid), observation, (raw.id,), producer))
         roles.append(ROLES[role])
 
     finding = Finding(
@@ -231,7 +237,7 @@ def build_brief(data):
         for s in sources.values()
     ]
     draft["observations"] = [
-        {"text": o["summary"], "role": o["role"], "source": o["source"]}
+        {"id": o["id"], "text": o["summary"], "role": o["role"], "source": o["source"]}
         for o in preview["observations"]
     ]
     return {

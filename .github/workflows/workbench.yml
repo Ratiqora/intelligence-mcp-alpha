@@ -33,3 +33,7 @@ jobs:
           python -m pip --disable-pip-version-check install --no-index --no-deps "./$wheel"
       - name: Run Workbench tests
         run: python -B examples/decision_workbench/check.py -v
+      - name: Replay a two-day checkout decision in Chrome
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.56.0
+          CHROME_BIN="$(command -v google-chrome)" python -B examples/decision_workbench/check_revision_browser.py

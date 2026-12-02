@@ -72,3 +72,11 @@ as changed, unchanged, or a first decision. Review the three lines and choose
 **Copy decision update** to paste them into a team document. The last observation
 is selected initially; the Workbench does not infer what changed. A source
 reference is a citation supplied by the author. Recheck after editing the draft.
+
+### Review what changed since yesterday
+
+Open your earlier editable JSON, add today's observations, edit the next step, and select **Check references & generate brief**. The comparison shows the earlier and current wording and names the source of each added, edited, or removed observation. Wording changes do not prove a change of decision or cause. Review observation roles if the hypothesis changed.
+
+Only the most recently opened brief is the baseline. Opening another file or replacing all CSV rows starts a new comparison context. Earlier text stays out of the team update and HTML/Markdown downloads unless you check **Include this comparison**. Saved editable JSON contains only the current entries.
+
+Try the [fictional checkout story](samples/checkout-decision-brief.md): keep the Safari decision, add the [controlled replay](samples/checkout-replay.csv), and change the next test. Can someone who missed yesterday’s meeting identify the new source and what remains unknown?
